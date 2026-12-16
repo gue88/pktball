@@ -8,6 +8,7 @@ export const CENTER_Y = COURT_H / 2; // 240
 
 export const GAME_SETTINGS = {
   wallThickness: 10,
+  hiddenThickness: 100,
   wallLength: 190,
   linesAt: 60,
   netsAt: 60,

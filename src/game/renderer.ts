@@ -43,7 +43,7 @@ export function renderGame(ctx: CanvasRenderingContext2D, engine: PktballEngine,
   drawShieldWalls(ctx, engine);
 
   // 4. Middle side walls & midpoint triangular nubs
-  drawWallsAndNubs(ctx, scheme);
+  drawWallsAndNubs(ctx, engine, scheme);
 
   // 5. Power-up pickups
   drawPickups(ctx, engine);
@@ -184,13 +184,14 @@ function drawCourt(ctx: CanvasRenderingContext2D, engine: PktballEngine, scheme:
 function drawShieldWalls(ctx: CanvasRenderingContext2D, engine: PktballEngine) {
   const bottomShield = engine.practiceWallsActive || Boolean(engine.activePowerUps.safety);
   const topPractice = engine.practiceWallsActive;
+  const flickering = engine.shieldFlickerMs > 0;
 
   if (bottomShield) {
     const isPowerShield = Boolean(engine.activePowerUps.safety);
     ctx.save();
-    ctx.strokeStyle = isPowerShield ? '#3EA9F5' : '#FFFFFF';
-    ctx.lineWidth = isPowerShield ? 4 : 2.5;
-    ctx.globalAlpha = isPowerShield ? 0.85 : 0.4;
+    ctx.strokeStyle = flickering ? '#FFFFFF' : isPowerShield ? '#3EA9F5' : '#FFFFFF';
+    ctx.lineWidth = flickering ? 6 : isPowerShield ? 4 : 2.5;
+    ctx.globalAlpha = flickering ? 0.95 : isPowerShield ? 0.85 : 0.42;
     if (!isPowerShield) ctx.setLineDash([6, 6]);
     ctx.beginPath();
     ctx.moveTo(GAME_SETTINGS.wallThickness, CENTER_Y + GAME_SETTINGS.wallLength * 0.5);
@@ -198,26 +199,34 @@ function drawShieldWalls(ctx: CanvasRenderingContext2D, engine: PktballEngine) {
     ctx.lineTo(COURT_W - GAME_SETTINGS.wallThickness, COURT_H - 16);
     ctx.lineTo(COURT_W - GAME_SETTINGS.wallThickness, CENTER_Y + GAME_SETTINGS.wallLength * 0.5);
     ctx.stroke();
+
+    // Inner bright laser filament (walls.lu dual-stroke laser look)
+    if (isPowerShield) {
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1.5;
+      ctx.globalAlpha = flickering ? 1 : 0.75;
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
   if (topPractice) {
     ctx.save();
     ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = 2;
-    ctx.globalAlpha = 0.25;
+    ctx.lineWidth = flickering ? 4 : 2;
+    ctx.globalAlpha = flickering ? 0.85 : 0.28;
     ctx.setLineDash([6, 6]);
     ctx.beginPath();
     ctx.moveTo(GAME_SETTINGS.wallThickness, CENTER_Y - GAME_SETTINGS.wallLength * 0.5);
-    ctx.lineTo(GAME_SETTINGS.wallThickness, 30);
-    ctx.moveTo(COURT_W - GAME_SETTINGS.wallThickness, CENTER_Y - GAME_SETTINGS.wallLength * 0.5);
-    ctx.lineTo(COURT_W - GAME_SETTINGS.wallThickness, 30);
+    ctx.lineTo(GAME_SETTINGS.wallThickness, 16);
+    ctx.lineTo(COURT_W - GAME_SETTINGS.wallThickness, 16);
+    ctx.lineTo(COURT_W - GAME_SETTINGS.wallThickness, CENTER_Y - GAME_SETTINGS.wallLength * 0.5);
     ctx.stroke();
     ctx.restore();
   }
 }
 
-function drawWallsAndNubs(ctx: CanvasRenderingContext2D, scheme: ColorScheme) {
+function drawWallsAndNubs(ctx: CanvasRenderingContext2D, engine: PktballEngine, scheme: ColorScheme) {
   const t = GAME_SETTINGS.wallThickness; // 10
   const halfLen = GAME_SETTINGS.wallLength * 0.5; // 95
   const topY = CENTER_Y - halfLen;
@@ -225,6 +234,8 @@ function drawWallsAndNubs(ctx: CanvasRenderingContext2D, scheme: ColorScheme) {
 
   const drawSideWall = (isLeft: boolean) => {
     ctx.save();
+    const shake = isLeft ? engine.wallShakeLeft : engine.wallShakeRight;
+    ctx.translate(shake, 0);
     const xOuter = isLeft ? 0 : COURT_W;
     const xInner = isLeft ? t : COURT_W - t;
     const dir = isLeft ? 1 : -1;
@@ -262,21 +273,22 @@ function drawWallsAndNubs(ctx: CanvasRenderingContext2D, scheme: ColorScheme) {
   const drawNub = (isLeft: boolean) => {
     ctx.save();
     const xBase = isLeft ? 0 : COURT_W;
-    const xTip = isLeft ? 16 : COURT_W - 16;
+    const scale = isLeft ? engine.nubLeftScale : engine.nubRightScale;
+    const xTip = isLeft ? 22 * scale : COURT_W - 22 * scale;
 
     ctx.fillStyle = scheme.shadow;
     ctx.beginPath();
-    ctx.moveTo(xBase, CENTER_Y - 17);
+    ctx.moveTo(xBase, CENTER_Y - 17 * scale);
     ctx.lineTo(xTip, CENTER_Y + 3);
-    ctx.lineTo(xBase, CENTER_Y + 23);
+    ctx.lineTo(xBase, CENTER_Y + 23 * scale);
     ctx.closePath();
     ctx.fill();
 
     ctx.fillStyle = scheme.borders;
     ctx.beginPath();
-    ctx.moveTo(xBase, CENTER_Y - 18);
+    ctx.moveTo(xBase, CENTER_Y - 18 * scale);
     ctx.lineTo(xTip, CENTER_Y);
-    ctx.lineTo(xBase, CENTER_Y + 18);
+    ctx.lineTo(xBase, CENTER_Y + 18 * scale);
     ctx.closePath();
     ctx.fill();
     ctx.restore();

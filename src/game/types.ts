@@ -65,6 +65,7 @@ export interface BallState {
   hits: number;
   canScore: boolean;
   flashTimerMs: number;
+  justCollidedMs: number;
   squashX: number;
   squashY: number;
   // 2.5D height bounce arc

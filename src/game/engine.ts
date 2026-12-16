@@ -1,4 +1,10 @@
 import {
+  ColliderBody,
+  CollisionContext,
+  CollisionWorld,
+  createCourtColliders,
+} from './collision';
+import {
   CENTER_X,
   CENTER_Y,
   COURT_H,
@@ -78,6 +84,18 @@ export class PktballEngine {
   public goalFlashTimerMs = 0;
   public goalFlashSide: 1 | -1 = -1;
 
+  // Collision & walls.lu / nubs.lu feedback state
+  public bottomSafetyLives = 0;
+  public wallShakeLeft = 0;
+  public wallShakeRight = 0;
+  public nubLeftScale = 1;
+  public nubRightScale = 1;
+  public shieldFlickerMs = 0;
+  private collisionWorld = new CollisionWorld();
+  private staticBodies: ColliderBody[] = [];
+  private practiceTopIds: string[] = [];
+  private practiceBottomIds: string[] = [];
+
   public ball!: BallState;
   public player!: PlayerState;
   public ai!: AIState;
@@ -107,7 +125,40 @@ export class PktballEngine {
     this.highScore = Number(localStorage.getItem(LS_HIGH_SCORE) || '0') || 0;
     this.bestRally = Number(localStorage.getItem(LS_BEST_RALLY) || '0') || 0;
     this.initScuffMarks();
+    this.initCollisionWorld();
     this.resetEntities();
+  }
+
+  private initCollisionWorld() {
+    const { bodies, practiceTopIds, practiceBottomIds } = createCourtColliders({
+      onWallFlicker: () => {
+        this.shieldFlickerMs = 150;
+      },
+      onNubBounce: (side) => {
+        if (side === 'left') this.nubLeftScale = 1.32;
+        else this.nubRightScale = 1.32;
+      },
+    });
+    this.staticBodies = bodies;
+    this.practiceTopIds = practiceTopIds;
+    this.practiceBottomIds = practiceBottomIds;
+    this.collisionWorld.setStaticBodies(bodies);
+    this.syncPracticeAndSafetyColliders();
+  }
+
+  private syncPracticeAndSafetyColliders() {
+    const topEnabled = this.practiceWallsActive;
+    const botEnabled = this.practiceWallsActive || Boolean(this.activePowerUps.safety);
+
+    for (const body of this.staticBodies) {
+      if (this.practiceTopIds.includes(body.id)) {
+        body.active = topEnabled;
+        body.isSensor = !topEnabled;
+      } else if (this.practiceBottomIds.includes(body.id)) {
+        body.active = botEnabled;
+        body.isSensor = !botEnabled;
+      }
+    }
   }
 
   private initScuffMarks() {
@@ -190,11 +241,17 @@ export class PktballEngine {
     this.goalsScored = 0;
     this.firstHitDone = false;
     this.practiceWallsActive = true;
+    this.bottomSafetyLives = 999;
     this.nextLifeMilestoneIdx = 0;
     this.hitPauseMs = 0;
     this.screenFlashAlpha = 0;
     this.cameraShakeMs = 0;
     this.goalFlashTimerMs = 0;
+    this.wallShakeLeft = 0;
+    this.wallShakeRight = 0;
+    this.nubLeftScale = 1;
+    this.nubRightScale = 1;
+    this.shieldFlickerMs = 0;
     this.particles = [];
     this.callouts = [];
     this.pickups = [];
@@ -203,6 +260,9 @@ export class PktballEngine {
     this.pointerActive = false;
     this.keyCharging = false;
 
+    this.syncPracticeAndSafetyColliders();
+    this.collisionWorld.setDynamicBodies([]);
+    this.collisionWorld.resetContacts();
     this.resetEntities();
     this.phase = 'PLAYING';
   }
@@ -216,6 +276,7 @@ export class PktballEngine {
     const angleDeg = normalizeDeg(baseDeg + spread);
     const rad = degToRad(angleDeg);
 
+    this.collisionWorld.resetContacts();
     this.ball = {
       active: true,
       x: CENTER_X + (Math.random() * 36 - 18),
@@ -243,6 +304,7 @@ export class PktballEngine {
       hits: 0,
       canScore: true,
       flashTimerMs: 0,
+      justCollidedMs: 0,
       squashX: 1,
       squashY: 1,
       height: 22,
@@ -440,12 +502,23 @@ export class PktballEngine {
   }
 
   private updateEffects(dt: number) {
+    const decay = Math.min(1, dt / 16.6667);
     if (this.screenFlashAlpha > 0) {
       this.screenFlashAlpha = Math.max(0, this.screenFlashAlpha - dt * 0.0032);
     }
     if (this.goalFlashTimerMs > 0) {
       this.goalFlashTimerMs = Math.max(0, this.goalFlashTimerMs - dt);
     }
+    if (this.shieldFlickerMs > 0) {
+      this.shieldFlickerMs = Math.max(0, this.shieldFlickerMs - dt);
+    }
+    this.wallShakeLeft *= Math.pow(0.72, decay);
+    if (Math.abs(this.wallShakeLeft) < 0.05) this.wallShakeLeft = 0;
+    this.wallShakeRight *= Math.pow(0.72, decay);
+    if (Math.abs(this.wallShakeRight) < 0.05) this.wallShakeRight = 0;
+    this.nubLeftScale += (1 - this.nubLeftScale) * 0.22 * decay;
+    this.nubRightScale += (1 - this.nubRightScale) * 0.22 * decay;
+
     if (this.cameraShakeMs > 0) {
       this.cameraShakeMs -= dt;
       const ratio = clamp(this.cameraShakeMs / 180, 0, 1);
@@ -485,6 +558,11 @@ export class PktballEngine {
           }
           if (k === 'blaster') {
             this.player.blasterMode = false;
+          }
+          if (k === 'safety') {
+            this.bottomSafetyLives = 0;
+            this.syncPracticeAndSafetyColliders();
+            sound.playShieldsDown();
           }
         } else {
           this.activePowerUps[k] = next;
@@ -528,20 +606,32 @@ export class PktballEngine {
       p.lifeMs -= dt;
       p.pulsePhase += dt * 0.006;
 
-      // Ball collects pickup
-      if (this.ball.active && this.firstHitDone) {
-        const dist = Math.hypot(this.ball.x - p.x, this.ball.y - p.y);
-        if (dist <= this.ball.radius + p.radius) {
-          this.activatePowerUp(p);
-          this.pickups.splice(i, 1);
-          continue;
-        }
-      }
-
       if (p.lifeMs <= 0) {
         this.pickups.splice(i, 1);
       }
     }
+  }
+
+  private syncPickupColliders() {
+    if (!this.firstHitDone || this.pickups.length === 0) {
+      this.collisionWorld.setDynamicBodies([]);
+      return;
+    }
+    const bodies: ColliderBody[] = this.pickups.map((p) => ({
+      id: `pickup-${p.id}`,
+      active: true,
+      isSensor: true,
+      powerUp: true,
+      shape: { kind: 'circle', x: p.x, y: p.y, radius: p.radius },
+      get: () => {
+        const idx = this.pickups.findIndex((item) => item.id === p.id);
+        if (idx !== -1) {
+          const [collected] = this.pickups.splice(idx, 1);
+          this.activatePowerUp(collected);
+        }
+      },
+    }));
+    this.collisionWorld.setDynamicBodies(bodies);
   }
 
   private activatePowerUp(p: PowerUpPickup) {
@@ -564,6 +654,10 @@ export class PktballEngine {
       this.ball.radius = this.ball.baseRadius * 1.75;
     } else if (p.type === 'blaster') {
       this.player.blasterMode = true;
+    } else if (p.type === 'safety') {
+      this.bottomSafetyLives = 999;
+      this.syncPracticeAndSafetyColliders();
+      sound.playShieldsUp();
     }
   }
 
@@ -691,6 +785,11 @@ export class PktballEngine {
       if (!this.firstHitDone) {
         this.firstHitDone = true;
         this.practiceWallsActive = false;
+        if (!this.activePowerUps.safety) {
+          this.bottomSafetyLives = 0;
+          sound.playShieldsDown();
+        }
+        this.syncPracticeAndSafetyColliders();
       }
 
       this.applyBallHit(finalAngle, true, isPerfect, this.player.x, hitCenterY);
@@ -799,6 +898,7 @@ export class PktballEngine {
     if (!this.ball.active) return;
 
     if (this.ball.flashTimerMs > 0) this.ball.flashTimerMs -= dt;
+    if (this.ball.justCollidedMs > 0) this.ball.justCollidedMs -= dt;
     this.ball.squashX += (1 - this.ball.squashX) * 0.25 * frameScale;
     this.ball.squashY += (1 - this.ball.squashY) * 0.25 * frameScale;
 
@@ -830,8 +930,73 @@ export class PktballEngine {
     this.ball.vx = Math.cos(rad) * effectiveSpeed;
     this.ball.vy = Math.sin(rad) * effectiveSpeed;
 
-    this.ball.x += this.ball.vx * dtSec;
-    this.ball.y += this.ball.vy * dtSec;
+    // Sync pickup colliders & step ball through collision.lu solver (sub-stepped to prevent tunneling)
+    this.syncPickupColliders();
+    const travelDist = effectiveSpeed * dtSec;
+    const subSteps = Math.max(1, Math.ceil(travelDist / 6));
+    const subDt = dtSec / subSteps;
+
+    const ctx: CollisionContext = {
+      ball: this.ball,
+      canScore: this.ball.canScore,
+      inPlay: this.ball.active,
+      bottomSafetyLives: this.bottomSafetyLives,
+      screenFlash: () => {
+        this.screenFlashAlpha = Math.max(this.screenFlashAlpha, 0.16);
+      },
+      disableSafetyWalls: (side) => {
+        if (side === 'bottom') {
+          delete this.activePowerUps.safety;
+          this.practiceWallsActive = false;
+          this.bottomSafetyLives = 0;
+          this.syncPracticeAndSafetyColliders();
+          sound.playShieldsDown();
+        }
+      },
+      ballCollide: (isPracticeWall, _nx, _ny, wallSide) => {
+        if (this.ball.justCollidedMs <= 0) {
+          this.ball.justCollidedMs = 100; // ball.lu collideTimer
+          this.ball.flashTimerMs = 80;
+          this.ball.squashX = 0.72;
+          this.ball.squashY = 1.28;
+          if (wallSide === 'left') this.wallShakeLeft = -4.5;
+          if (wallSide === 'right') this.wallShakeRight = 4.5;
+
+          if (isPracticeWall) {
+            sound.playShieldBounce();
+            this.spawnRing(this.ball.x, this.ball.y, '#3EA9F5');
+          } else {
+            sound.playWallHit();
+            this.spawnRing(this.ball.x, this.ball.y, '#FFFFFF');
+          }
+        }
+      },
+      setScore: (delta) => {
+        if (delta === 1) {
+          this.onPlayerScored();
+        } else {
+          this.onAIScored();
+        }
+      },
+      killBallOutOfBounds: () => {
+        const onPlayerSide = this.ball.y >= CENTER_Y;
+        if (onPlayerSide) {
+          this.onAIScored();
+        } else {
+          this.onPlayerScored();
+        }
+      },
+    };
+
+    for (let step = 0; step < subSteps; step++) {
+      if (!this.ball.active) break;
+      this.ball.x += this.ball.vx * subDt;
+      this.ball.y += this.ball.vy * subDt;
+      this.collisionWorld.stepBall(ctx);
+      this.bottomSafetyLives = ctx.bottomSafetyLives;
+    }
+
+    if (!this.ball.active) return;
 
     // 2.5D height bounce arc
     this.ball.bounceTimerMs += dt;
@@ -887,120 +1052,6 @@ export class PktballEngine {
     for (const tr of this.ball.trail) {
       tr.alpha *= 0.84;
       tr.r *= 0.94;
-    }
-
-    // Wall & Bumper Nub Collisions (walls.lu + nubs.lu)
-    this.handleWallCollisions();
-
-    // Out-of-bounds / Goal detection
-    const outTop = -GAME_SETTINGS.ballIsOutAt * 0.4;
-    const outBottom = COURT_H + GAME_SETTINGS.ballIsOutAt * 0.4;
-    const outLeft = -GAME_SETTINGS.ballIsOutAtX * 0.55;
-    const outRight = COURT_W + GAME_SETTINGS.ballIsOutAtX * 0.55;
-
-    if (
-      this.ball.canScore &&
-      (this.ball.y < outTop || this.ball.y > outBottom || this.ball.x < outLeft || this.ball.x > outRight)
-    ) {
-      this.ball.canScore = false;
-      this.ball.active = false;
-      const onPlayerSide = this.ball.y >= CENTER_Y;
-      if (onPlayerSide) {
-        this.onAIScored();
-      } else {
-        this.onPlayerScored();
-      }
-    }
-  }
-
-  private handleWallCollisions() {
-    const r = this.ball.radius;
-    const wallXLeft = GAME_SETTINGS.wallThickness; // 10
-    const wallXRight = COURT_W - GAME_SETTINGS.wallThickness; // 310
-    const wallHalfLen = GAME_SETTINGS.wallLength * 0.5; // 95
-    const wallTopY = CENTER_Y - wallHalfLen; // 145
-    const wallBottomY = CENTER_Y + wallHalfLen; // 335
-
-    // Middle side walls (y between 145 and 335)
-    if (this.ball.y >= wallTopY - r && this.ball.y <= wallBottomY + r) {
-      if (this.ball.x - r <= wallXLeft && Math.cos(degToRad(this.ball.angleDeg)) < 0) {
-        this.ball.x = wallXLeft + r;
-        this.reflectHorizontal(1);
-        return;
-      }
-      if (this.ball.x + r >= wallXRight && Math.cos(degToRad(this.ball.angleDeg)) > 0) {
-        this.ball.x = wallXRight - r;
-        this.reflectHorizontal(-1);
-        return;
-      }
-    }
-
-    // Midpoint triangular bumper nubs at (0, 240) and (320, 240)
-    if (Math.abs(this.ball.y - CENTER_Y) < 20 + r) {
-      if (this.ball.x - r < 14 && Math.cos(degToRad(this.ball.angleDeg)) < 0) {
-        this.ball.x = 14 + r;
-        const nudge = this.ball.y < CENTER_Y ? -22 : 22;
-        this.ball.angleDeg = normalizeDeg(180 - this.ball.angleDeg + nudge);
-        this.ball.visualRotDeg = this.ball.angleDeg - 90;
-        sound.playWallHit();
-        this.spawnRing(this.ball.x, this.ball.y, '#FFFFFF');
-      } else if (this.ball.x + r > COURT_W - 14 && Math.cos(degToRad(this.ball.angleDeg)) > 0) {
-        this.ball.x = COURT_W - 14 - r;
-        const nudge = this.ball.y < CENTER_Y ? 22 : -22;
-        this.ball.angleDeg = normalizeDeg(180 - this.ball.angleDeg + nudge);
-        this.ball.visualRotDeg = this.ball.angleDeg - 90;
-        sound.playWallHit();
-        this.spawnRing(this.ball.x, this.ball.y, '#FFFFFF');
-      }
-    }
-
-    // Practice walls (before first hit) or Shields power-up
-    const bottomShield = this.practiceWallsActive || Boolean(this.activePowerUps.safety);
-    const topPractice = this.practiceWallsActive;
-
-    if (bottomShield && this.ball.y > CENTER_Y) {
-      // Bottom side barriers
-      if (this.ball.x - r <= wallXLeft && Math.cos(degToRad(this.ball.angleDeg)) < 0) {
-        this.ball.x = wallXLeft + r;
-        this.reflectHorizontal(1, true);
-      } else if (this.ball.x + r >= wallXRight && Math.cos(degToRad(this.ball.angleDeg)) > 0) {
-        this.ball.x = wallXRight - r;
-        this.reflectHorizontal(-1, true);
-      }
-      // Bottom back barrier
-      const backY = COURT_H - 16;
-      if (this.ball.y + r >= backY && Math.sin(degToRad(this.ball.angleDeg)) > 0) {
-        this.ball.y = backY - r;
-        this.ball.angleDeg = normalizeDeg(360 - this.ball.angleDeg);
-        this.ball.visualRotDeg = this.ball.angleDeg - 90;
-        sound.playShieldBounce();
-        this.spawnRing(this.ball.x, this.ball.y, '#3EA9F5');
-      }
-    }
-
-    if (topPractice && this.ball.y < CENTER_Y) {
-      if (this.ball.x - r <= wallXLeft && Math.cos(degToRad(this.ball.angleDeg)) < 0) {
-        this.ball.x = wallXLeft + r;
-        this.reflectHorizontal(1, true);
-      } else if (this.ball.x + r >= wallXRight && Math.cos(degToRad(this.ball.angleDeg)) > 0) {
-        this.ball.x = wallXRight - r;
-        this.reflectHorizontal(-1, true);
-      }
-    }
-  }
-
-  private reflectHorizontal(_normalX: 1 | -1, isShield = false) {
-    this.ball.angleDeg = normalizeDeg(180 - this.ball.angleDeg);
-    this.ball.visualRotDeg = this.ball.angleDeg - 90;
-    this.ball.flashTimerMs = 80;
-    this.ball.squashX = 0.72;
-    this.ball.squashY = 1.28;
-    if (isShield) {
-      sound.playShieldBounce();
-      this.spawnRing(this.ball.x, this.ball.y, '#3EA9F5');
-    } else {
-      sound.playWallHit();
-      this.spawnRing(this.ball.x, this.ball.y, '#FFFFFF');
     }
   }
 

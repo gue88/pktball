@@ -103,6 +103,16 @@ class SoundEngine {
     this.playTone(540, 880, 0.1, 'sine', 0.12);
   }
 
+  public playShieldsUp() {
+    this.playTone(340, 680, 0.14, 'sine', 0.12, 0);
+    this.playTone(510, 960, 0.14, 'triangle', 0.11, 0.05);
+  }
+
+  public playShieldsDown() {
+    this.playTone(620, 220, 0.18, 'sawtooth', 0.09, 0);
+    this.playTone(420, 140, 0.2, 'triangle', 0.1, 0.06);
+  }
+
   public playGoal(scoreMultiplier = 1) {
     const base = 440 + (scoreMultiplier - 1) * 55;
     this.playTone(base, base * 1.02, 0.09, 'triangle', 0.15, 0);
