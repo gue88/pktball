@@ -238,24 +238,29 @@ function drawWallsAndNubs(ctx: CanvasRenderingContext2D, engine: PktballEngine, 
     ctx.translate(shake, 0);
     const xOuter = isLeft ? 0 : COURT_W;
     const xInner = isLeft ? t : COURT_W - t;
+    const xCapTip = isLeft ? 4 : COURT_W - 4;
     const dir = isLeft ? 1 : -1;
 
     // Drop shadow
     ctx.fillStyle = scheme.shadow;
     ctx.beginPath();
     ctx.moveTo(xOuter, topY - 12);
+    ctx.lineTo(xCapTip + 2 * dir, topY - 10);
     ctx.lineTo(xInner + 3 * dir, topY + 2);
     ctx.lineTo(xInner + 3 * dir, botY + 2);
+    ctx.lineTo(xCapTip + 2 * dir, botY + 14);
     ctx.lineTo(xOuter, botY + 14);
     ctx.closePath();
     ctx.fill();
 
-    // Main wall body (45-deg beveled caps like walls.lu)
+    // Main wall body (gentle tapered caps matching collision.ts)
     ctx.fillStyle = scheme.borders;
     ctx.beginPath();
     ctx.moveTo(xOuter, topY - 12);
+    ctx.lineTo(xCapTip, topY - 12);
     ctx.lineTo(xInner, topY);
     ctx.lineTo(xInner, botY);
+    ctx.lineTo(xCapTip, botY + 12);
     ctx.lineTo(xOuter, botY + 12);
     ctx.closePath();
     ctx.fill();
@@ -269,26 +274,26 @@ function drawWallsAndNubs(ctx: CanvasRenderingContext2D, engine: PktballEngine, 
   drawSideWall(true);
   drawSideWall(false);
 
-  // Midpoint triangular bumper nubs (nubs.lu)
+  // Subtle midpoint triangular bumper nubs (matching compact 4px protrusion in collision.ts)
   const drawNub = (isLeft: boolean) => {
     ctx.save();
     const xBase = isLeft ? 0 : COURT_W;
     const scale = isLeft ? engine.nubLeftScale : engine.nubRightScale;
-    const xTip = isLeft ? 22 * scale : COURT_W - 22 * scale;
+    const xTip = isLeft ? 14 * scale : COURT_W - 14 * scale;
 
     ctx.fillStyle = scheme.shadow;
     ctx.beginPath();
-    ctx.moveTo(xBase, CENTER_Y - 17 * scale);
-    ctx.lineTo(xTip, CENTER_Y + 3);
-    ctx.lineTo(xBase, CENTER_Y + 23 * scale);
+    ctx.moveTo(xBase, CENTER_Y - 9 * scale);
+    ctx.lineTo(xTip, CENTER_Y + 2);
+    ctx.lineTo(xBase, CENTER_Y + 13 * scale);
     ctx.closePath();
     ctx.fill();
 
     ctx.fillStyle = scheme.borders;
     ctx.beginPath();
-    ctx.moveTo(xBase, CENTER_Y - 18 * scale);
+    ctx.moveTo(xBase, CENTER_Y - 10 * scale);
     ctx.lineTo(xTip, CENTER_Y);
-    ctx.lineTo(xBase, CENTER_Y + 18 * scale);
+    ctx.lineTo(xBase, CENTER_Y + 10 * scale);
     ctx.closePath();
     ctx.fill();
     ctx.restore();

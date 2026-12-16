@@ -209,6 +209,20 @@ function normalizeDeg(deg: number): number {
   return d;
 }
 
+const MIN_VERTICAL_RATIO = 0.42; // ~24.8 deg minimum vertical pitch
+
+export function enforceMinVerticalAngle(ball: BallState) {
+  const speed = Math.hypot(ball.vx, ball.vy);
+  if (speed < 1e-4) return;
+  const minVy = speed * MIN_VERTICAL_RATIO;
+  if (Math.abs(ball.vy) < minVy) {
+    const signX = Math.sign(ball.vx) || 1;
+    const signY = Math.abs(ball.vy) > 1e-2 ? Math.sign(ball.vy) : ball.y >= CENTER_Y ? -1 : 1;
+    ball.vy = signY * minVy;
+    ball.vx = signX * Math.sqrt(Math.max(0, speed * speed - minVy * minVy));
+  }
+}
+
 /**
  * Direct TypeScript implementation of PKTBALL's `collision.lu` event router
  * paired with exact 2D polygon / OBB / circle collision tests from `walls.lu` and `nubs.lu`.
@@ -264,6 +278,7 @@ export class CollisionWorld {
         if (dot < 0) {
           ball.vx -= 2 * dot * hit.nx;
           ball.vy -= 2 * dot * hit.ny;
+          enforceMinVerticalAngle(ball);
           ball.angleDeg = normalizeDeg((Math.atan2(ball.vy, ball.vx) * 180) / Math.PI);
           ball.visualRotDeg = ball.angleDeg - 90;
         }
@@ -357,7 +372,7 @@ export function createCourtColliders(hooks: CourtColliderHooks): {
   const botY = CENTER_Y + halfLen; // 335
 
   const bodies: ColliderBody[] = [
-    // --- Middle Side Walls (walls.lu) ---
+    // --- Middle Side Walls (gentle inward-guiding end caps so edge hits stay in play) ---
     {
       id: 'wall-left',
       active: true,
@@ -379,7 +394,7 @@ export function createCourtColliders(hooks: CourtColliderHooks): {
       wallSide: 'left',
       shape: makePolygonShape([
         { x: t - hidden, y: topY - 12 },
-        { x: 0, y: topY - 12 },
+        { x: 4, y: topY - 12 },
         { x: t, y: topY },
         { x: t - hidden, y: topY },
       ]),
@@ -393,7 +408,7 @@ export function createCourtColliders(hooks: CourtColliderHooks): {
       shape: makePolygonShape([
         { x: t - hidden, y: botY },
         { x: t, y: botY },
-        { x: 0, y: botY + 12 },
+        { x: 4, y: botY + 12 },
         { x: t - hidden, y: botY + 12 },
       ]),
     },
@@ -417,7 +432,7 @@ export function createCourtColliders(hooks: CourtColliderHooks): {
       collideWithBall: true,
       wallSide: 'right',
       shape: makePolygonShape([
-        { x: COURT_W, y: topY - 12 },
+        { x: COURT_W - 4, y: topY - 12 },
         { x: COURT_W - t + hidden, y: topY - 12 },
         { x: COURT_W - t + hidden, y: topY },
         { x: COURT_W - t, y: topY },
@@ -433,11 +448,11 @@ export function createCourtColliders(hooks: CourtColliderHooks): {
         { x: COURT_W - t, y: botY },
         { x: COURT_W - t + hidden, y: botY },
         { x: COURT_W - t + hidden, y: botY + 12 },
-        { x: COURT_W, y: botY + 12 },
+        { x: COURT_W - 4, y: botY + 12 },
       ]),
     },
 
-    // --- Midpoint Triangular Bumper Nubs (nubs.lu) ---
+    // --- Subtle Midpoint Triangular Bumper Nubs (compact 4px protrusion past wall) ---
     {
       id: 'nub-left',
       active: true,
@@ -446,11 +461,11 @@ export function createCourtColliders(hooks: CourtColliderHooks): {
       nubSide: 'left',
       bounce: () => hooks.onNubBounce('left'),
       shape: makePolygonShape([
-        { x: -20, y: CENTER_Y - 18 },
-        { x: 8, y: CENTER_Y - 18 },
-        { x: 22, y: CENTER_Y },
-        { x: 8, y: CENTER_Y + 18 },
-        { x: -20, y: CENTER_Y + 18 },
+        { x: -20, y: CENTER_Y - 10 },
+        { x: 9, y: CENTER_Y - 10 },
+        { x: 14, y: CENTER_Y },
+        { x: 9, y: CENTER_Y + 10 },
+        { x: -20, y: CENTER_Y + 10 },
       ]),
     },
     {
@@ -461,11 +476,11 @@ export function createCourtColliders(hooks: CourtColliderHooks): {
       nubSide: 'right',
       bounce: () => hooks.onNubBounce('right'),
       shape: makePolygonShape([
-        { x: COURT_W - 8, y: CENTER_Y - 18 },
-        { x: COURT_W + 20, y: CENTER_Y - 18 },
-        { x: COURT_W + 20, y: CENTER_Y + 18 },
-        { x: COURT_W - 8, y: CENTER_Y + 18 },
-        { x: COURT_W - 22, y: CENTER_Y },
+        { x: COURT_W - 9, y: CENTER_Y - 10 },
+        { x: COURT_W + 20, y: CENTER_Y - 10 },
+        { x: COURT_W + 20, y: CENTER_Y + 10 },
+        { x: COURT_W - 9, y: CENTER_Y + 10 },
+        { x: COURT_W - 14, y: CENTER_Y },
       ]),
     },
 
@@ -477,7 +492,7 @@ export function createCourtColliders(hooks: CourtColliderHooks): {
       collideWithBall: true,
       isPracticeWall: true,
       ficker: () => hooks.onWallFlicker('practice-top-left'),
-      shape: rectToPolygon(t, 82, hidden, 130, 1, 0.5, 2),
+      shape: rectToPolygon(t, 76, hidden, 120, 1, 0.5, 2),
     },
     {
       id: 'practice-top-right',
@@ -486,7 +501,7 @@ export function createCourtColliders(hooks: CourtColliderHooks): {
       collideWithBall: true,
       isPracticeWall: true,
       ficker: () => hooks.onWallFlicker('practice-top-right'),
-      shape: rectToPolygon(COURT_W - t, 82, hidden, 130, 0, 0.5, -2),
+      shape: rectToPolygon(COURT_W - t, 76, hidden, 120, 0, 0.5, -2),
     },
     {
       id: 'practice-top-back',
@@ -504,7 +519,7 @@ export function createCourtColliders(hooks: CourtColliderHooks): {
       collideWithBall: true,
       isPracticeWall: true,
       ficker: () => hooks.onWallFlicker('safety-bottom-left'),
-      shape: rectToPolygon(t, COURT_H - 80, hidden, 136, 1, 0.5, -2),
+      shape: rectToPolygon(t, COURT_H - 76, hidden, 126, 1, 0.5, -2),
     },
     {
       id: 'safety-bottom-right',
@@ -513,7 +528,7 @@ export function createCourtColliders(hooks: CourtColliderHooks): {
       collideWithBall: true,
       isPracticeWall: true,
       ficker: () => hooks.onWallFlicker('safety-bottom-right'),
-      shape: rectToPolygon(COURT_W - t, COURT_H - 80, hidden, 136, 0, 0.5, 2),
+      shape: rectToPolygon(COURT_W - t, COURT_H - 76, hidden, 126, 0, 0.5, 2),
     },
     {
       id: 'safety-bottom-back',
@@ -556,7 +571,7 @@ export function createCourtColliders(hooks: CourtColliderHooks): {
       active: true,
       isSensor: true,
       killsBall: true,
-      shape: rectToPolygon(-GAME_SETTINGS.ballIsOutAtX * 0.55, CENTER_Y, 120, COURT_H + 160, 1, 0.5, 0),
+      shape: rectToPolygon(-GAME_SETTINGS.ballIsOutAtX * 0.85, CENTER_Y, 120, COURT_H + 160, 1, 0.5, 0),
     },
     {
       id: 'sensor-out-right',
@@ -564,7 +579,7 @@ export function createCourtColliders(hooks: CourtColliderHooks): {
       isSensor: true,
       killsBall: true,
       shape: rectToPolygon(
-        COURT_W + GAME_SETTINGS.ballIsOutAtX * 0.55,
+        COURT_W + GAME_SETTINGS.ballIsOutAtX * 0.85,
         CENTER_Y,
         120,
         COURT_H + 160,

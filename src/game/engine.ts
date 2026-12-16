@@ -3,6 +3,7 @@ import {
   CollisionContext,
   CollisionWorld,
   createCourtColliders,
+  enforceMinVerticalAngle,
 } from './collision';
 import {
   CENTER_X,
@@ -307,7 +308,7 @@ export class PktballEngine {
       justCollidedMs: 0,
       squashX: 1,
       squashY: 1,
-      height: 22,
+      height: 18.7,
       bounceTimerMs: 0,
       bounceDurationMs: 400,
       bouncePhase: 'down',
@@ -450,7 +451,7 @@ export class PktballEngine {
     const aimDx = this.player.x - this.player.aimEaseX;
     const rawAimDeg = normalizeDeg(radToDeg(Math.atan2(-55, aimDx * 1.45)));
     const diffFromUp = smallestAngleDiff(rawAimDeg, 270);
-    this.player.aimAngleDeg = normalizeDeg(270 + clamp(diffFromUp, -62, 62));
+    this.player.aimAngleDeg = normalizeDeg(270 + clamp(diffFromUp, -52, 52));
 
     // Recover player scale & timers
     this.player.scaleX += (1 - this.player.scaleX) * 0.22 * frameScale;
@@ -772,8 +773,8 @@ export class PktballEngine {
       // Determine if shot is a Power Smash (perfectSpeed or Blaster power-up)
       const isPerfect = playerSpeed > GAME_SETTINGS.perfectSpeed * 0.45 || this.player.blasterMode;
       // Blend player's drag aim angle with subtle contact offset for great feel
-      const contactOffset = clamp((this.ball.x - this.player.x) * 0.85, -24, 24);
-      const finalAngle = normalizeDeg(270 + clamp(smallestAngleDiff(this.player.aimAngleDeg, 270) + contactOffset, -62, 62));
+      const contactOffset = clamp((this.ball.x - this.player.x) * 0.75, -20, 20);
+      const finalAngle = normalizeDeg(270 + clamp(smallestAngleDiff(this.player.aimAngleDeg, 270) + contactOffset, -54, 54));
 
       this.player.swingFrames = 0;
       this.player.hitCooldownMs = 230;
@@ -809,9 +810,10 @@ export class PktballEngine {
     this.ball.visualRotDeg = angleDeg - 90;
     this.ball.perfect = isPerfect;
     this.ball.hits += 1;
+    this.ball.hitMultiplier = 1;
     this.ball.flashTimerMs = 110;
-    this.ball.squashX = 1.35;
-    this.ball.squashY = 0.72;
+    this.ball.squashX = 1.3;
+    this.ball.squashY = 0.76;
 
     // Spin curve: curve ball power-up or angled perfect smash
     if (this.activePowerUps.curl) {
@@ -919,7 +921,11 @@ export class PktballEngine {
 
     // Compute current effective speed
     let effectiveSpeed =
-      this.ball.baseSpeed * this.ball.multiplier * this.ball.specialMultiplier * this.lifeMultiplier;
+      this.ball.baseSpeed *
+      this.ball.multiplier *
+      this.ball.specialMultiplier *
+      this.ball.hitMultiplier *
+      this.lifeMultiplier;
     if (this.activePowerUps.fast) {
       effectiveSpeed *= GAME_SETTINGS.slowModeSpeed;
     }
@@ -929,6 +935,9 @@ export class PktballEngine {
     const rad = degToRad(this.ball.angleDeg);
     this.ball.vx = Math.cos(rad) * effectiveSpeed;
     this.ball.vy = Math.sin(rad) * effectiveSpeed;
+    enforceMinVerticalAngle(this.ball);
+    this.ball.angleDeg = normalizeDeg(radToDeg(Math.atan2(this.ball.vy, this.ball.vx)));
+    this.ball.visualRotDeg = this.ball.angleDeg - 90;
 
     // Sync pickup colliders & step ball through collision.lu solver (sub-stepped to prevent tunneling)
     this.syncPickupColliders();
@@ -956,9 +965,10 @@ export class PktballEngine {
       ballCollide: (isPracticeWall, _nx, _ny, wallSide) => {
         if (this.ball.justCollidedMs <= 0) {
           this.ball.justCollidedMs = 100; // ball.lu collideTimer
+          this.ball.hitMultiplier = Math.max(0.72, this.ball.hitMultiplier * 0.85);
           this.ball.flashTimerMs = 80;
-          this.ball.squashX = 0.72;
-          this.ball.squashY = 1.28;
+          this.ball.squashX = 0.76;
+          this.ball.squashY = 1.24;
           if (wallSide === 'left') this.wallShakeLeft = -4.5;
           if (wallSide === 'right') this.wallShakeRight = 4.5;
 
@@ -1004,7 +1014,7 @@ export class PktballEngine {
     if (this.ball.bouncePhase === 'up') {
       const t = clamp(this.ball.bounceTimerMs / halfDur, 0, 1);
       // outQuad
-      this.ball.height = 42 * (1 - (1 - t) * (1 - t));
+      this.ball.height = 35.7 * (1 - (1 - t) * (1 - t));
       if (t >= 1) {
         this.ball.bouncePhase = 'down';
         this.ball.bounceTimerMs = 0;
@@ -1012,7 +1022,7 @@ export class PktballEngine {
     } else if (this.ball.bouncePhase === 'down') {
       const t = clamp(this.ball.bounceTimerMs / halfDur, 0, 1);
       // inQuad
-      this.ball.height = 42 * (1 - t * t);
+      this.ball.height = 35.7 * (1 - t * t);
       if (t >= 1) {
         this.ball.height = 0;
         this.ball.bounceTimerMs = 0;
